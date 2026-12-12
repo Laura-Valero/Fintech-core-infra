@@ -1,0 +1,60 @@
+name: fintech-app
+services:
+  # Capa de persistencia: Motor Relacional PostgreSQL 18
+  postgres-db:
+    image: postgres:18-alpine
+    restart: always # Si se llega a caer se pueda reiniciar
+    environment: # Variables de ambiente
+      POSTGRES_USER: ${POSTGRES_USER} # Nombre de usuario
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD} # Contraseña
+      POSTGRES_DB: ${POSTGRES_DB} # Nombre de la BD
+    ports:
+      - "${POSTGRES_PORT}:5432" # Puerto a usar
+    volumes: # Como se va a llamar y a donde apunta
+      - postgres_fintech_data:/var/lib/postgresql/18/docker
+    healthcheck: # Serie de comandos que se ejecutan en el contenedor para verificar si la conexión está activa y si el servidor ya está listo
+      # Verificación periódica para asegurar que el motor acepte conexiones
+      # 5 reintentos; si no responde, significa que la BD está caída
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Capa de aplicación: Backend API REST (Node.js + Prisma)
+  backend:
+    build:
+      context: ../fintech-core-app # Devuélvase un nivel para llegar a la carpeta del backend
+      dockerfile: Dockerfile # Busque el Dockerfile que está en esa carpeta
+    restart: always
+    ports:
+      - "${BACKEND_PORT}:3000"
+    depends_on: # Depende de la BD postgres
+      postgres-db:
+        # Condición estricta: no arranca hasta que el healthcheck de Postgres sea exitoso
+        condition: service_healthy
+    environment:
+      # Resolución interna mediante el nombre del servicio 'postgres-db' en la red virtual
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-db:5432/${POSTGRES_DB}?schema=public
+      JWT_SECRET: ${JWT_SECRET} # Contraseña para firmar tokens JWT
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN} # Tiempo de expiración del token
+      PORT: 3000
+
+  # Capa de presentación: Frontend Cliente Web (React + Nginx)
+  frontend:
+    build:
+      context: ../CleanArchitecture-G1-fintech-core-front
+      dockerfile: Dockerfile
+      args:
+        # El navegador del cliente consume el backend desde el host (localhost)
+        VITE_API_URL: http://localhost:${BACKEND_PORT}
+    restart: always
+    ports:
+      - "${FRONTEND_PORT}:80"
+    depends_on:
+      - backend
+
+volumes:
+  # Volumen persistente administrado para PostgreSQL 18
+  postgres_fintech_data:
+    # El engine de Docker gestiona un volumen local para conservar la información de la BD
+    # El almacenamiento de los contenedores es efímero si no se usa un volumen
